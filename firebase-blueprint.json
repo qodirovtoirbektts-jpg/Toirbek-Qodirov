@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Xazina Labirinti foydalanuvchisi profili va umumiy o'yin statistikasi.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth foydalanuvchi identifikatori."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "O'yinchi ko'rinadigan ismi (1-50 belgi)."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Jami to'plangan tajriba ballari (0-1000000)."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Eng uzun ketma-ket to'g'ri javoblar seriyasi."
+        },
+        "questsCompleted": {
+          "type": "integer",
+          "description": "Yakunlangan kvestlar soni."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "xp",
+        "bestStreak",
+        "questsCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedTree": {
+      "title": "SavedTree",
+      "description": "Foydalanuvchi tomonidan saqlangan Binar Qidiruv Daraxti (BST) orollar xaritasi.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Daraxt egasining Firebase Auth UID qiymati."
+        },
+        "title": {
+          "type": "string",
+          "description": "Xarita nomi (1-60 belgi)."
+        },
+        "values": {
+          "type": "array",
+          "description": "BST ga qo'shilish tartibidagi butun sonlar ro'yxati (1-31 ta)."
+        },
+        "nodeCount": {
+          "type": "integer",
+          "description": "Daraxtdagi orollar soni (1-31)."
+        },
+        "treeHeight": {
+          "type": "integer",
+          "description": "Daraxt balandligi (1-31)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "values",
+        "nodeCount",
+        "treeHeight",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestProgress": {
+      "title": "QuestProgress",
+      "description": "Foydalanuvchining yakunlagan kvest bosqichi natijasi.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Foydalanuvchi Firebase Auth UID qiymati."
+        },
+        "questId": {
+          "type": "string",
+          "description": "Kvest identifikatori."
+        },
+        "questTitle": {
+          "type": "string",
+          "description": "Kvest sarlavhasi (1-80 belgi)."
+        },
+        "questMode": {
+          "type": "string",
+          "enum": ["SEARCH", "INSERT", "INORDER", "PREORDER", "POSTORDER"],
+          "description": "Kvest turi."
+        },
+        "stars": {
+          "type": "integer",
+          "description": "Olingan yulduzlar soni (1-3)."
+        },
+        "stepsTaken": {
+          "type": "integer",
+          "description": "Sarflangan qadamlar soni (1-500)."
+        },
+        "xpEarned": {
+          "type": "integer",
+          "description": "Olingan XP ballari (0-1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "questId",
+        "questTitle",
+        "questMode",
+        "stars",
+        "stepsTaken",
+        "xpEarned",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Foydalanuvchining shaxsiy profili va o'yin ko'rsatkichlari."
+    },
+    "/users/{userId}/saved_trees/{treeId}": {
+      "schema": { "$ref": "#/entities/SavedTree" },
+      "description": "Foydalanuvchi saqlagan maxsus BST xaritalari."
+    },
+    "/users/{userId}/quest_progress/{questId}": {
+      "schema": { "$ref": "#/entities/QuestProgress" },
+      "description": "Foydalanuvchi yakunlagan kvestlar tarixi va rekordlari."
+    }
+  }
+}

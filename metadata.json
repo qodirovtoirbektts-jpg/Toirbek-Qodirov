@@ -1,0 +1,6 @@
+{
+  "name": "Xazina Labirinti",
+  "description": "Binar qidiruv daraxti (BST) algoritmlarini interaktiv orollar xaritasi, kvestlar va AI ustoz yordamida o'rgatuvchi sarguzasht ilovasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

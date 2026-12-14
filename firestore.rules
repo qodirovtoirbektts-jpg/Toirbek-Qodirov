@@ -1,0 +1,131 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 1000000 &&
+             data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 10000 &&
+             data.questsCompleted is int && data.questsCompleted >= 0 && data.questsCompleted <= 10000;
+    }
+
+    function isValidSavedTree(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.values is list && data.values.size() >= 1 && data.values.size() <= 31 &&
+             data.values[0] is int &&
+             data.nodeCount is int && data.nodeCount >= 1 && data.nodeCount <= 31 &&
+             data.treeHeight is int && data.treeHeight >= 1 && data.treeHeight <= 31;
+    }
+
+    function isValidQuestProgress(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.questId is string && isValidId(data.questId) && data.questId.size() <= 64 &&
+             data.questTitle is string && data.questTitle.size() >= 1 && data.questTitle.size() <= 80 &&
+             data.questMode in ['SEARCH', 'INSERT', 'INORDER', 'PREORDER', 'POSTORDER'] &&
+             data.stars is int && data.stars >= 1 && data.stars <= 3 &&
+             data.stepsTaken is int && data.stepsTaken >= 1 && data.stepsTaken <= 500 &&
+             data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 1000;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'xp', 'bestStreak', 'questsCompleted', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'xp', 'bestStreak', 'questsCompleted', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'xp', 'bestStreak', 'questsCompleted', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /saved_trees/{treeId} {
+        allow get: if isOwner(userId) && isValidId(treeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(treeId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'values', 'nodeCount', 'treeHeight', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'values', 'nodeCount', 'treeHeight', 'createdAt', 'updatedAt']) &&
+                         isValidSavedTree(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update: if isOwner(userId) &&
+                         isValidId(treeId) &&
+                         isValidSavedTree(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'values', 'nodeCount', 'treeHeight', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(treeId);
+      }
+
+      match /quest_progress/{questId} {
+        allow get: if isOwner(userId) && isValidId(questId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(questId) &&
+                         incoming().keys().hasAll(['userId', 'questId', 'questTitle', 'questMode', 'stars', 'stepsTaken', 'xpEarned', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'questId', 'questTitle', 'questMode', 'stars', 'stepsTaken', 'xpEarned', 'createdAt', 'updatedAt']) &&
+                         isValidQuestProgress(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().questId == questId &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update: if isOwner(userId) &&
+                         isValidId(questId) &&
+                         isValidQuestProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().questId == existing().questId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['questTitle', 'questMode', 'stars', 'stepsTaken', 'xpEarned', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(questId);
+      }
+    }
+  }
+}
