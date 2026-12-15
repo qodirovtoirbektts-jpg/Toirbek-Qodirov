@@ -4,17 +4,17 @@ enum class TraversalOrder(val labelUz: String, val adventureTitleUz: String, val
     INORDER(
         labelUz = "Inorder",
         adventureTitleUz = "Tartiblash Marshruti",
-        ruleDescriptionUz = "Chap → Ildiz → O‘ng (kichikdan kattaga saralangan xazinalar)"
+        ruleDescriptionUz = "Chap → Ildiz → O‘ng (kichikdan kattaga saralangan tartib)"
     ),
     PREORDER(
         labelUz = "Preorder",
         adventureTitleUz = "Xarita Chizish Marshruti",
-        ruleDescriptionUz = "Ildiz → Chap → O‘ng (daraxtni nusxalash tartibi)"
+        ruleDescriptionUz = "Ildiz → Chap → O‘ng (daraxtni nusxalash va tiklash tartibi)"
     ),
     POSTORDER(
         labelUz = "Postorder",
         adventureTitleUz = "Orollarni Yopish Marshruti",
-        ruleDescriptionUz = "Chap → O‘ng → Ildiz (pastdan yuqoriga tozalash)"
+        ruleDescriptionUz = "Chap → O‘ng → Ildiz (pastdan yuqoriga yig‘ish tartibi)"
     )
 }
 
@@ -113,8 +113,20 @@ data class BstLayout(
     fun findNode(value: Int): PositionedNode? = nodes.firstOrNull { it.value == value }
 }
 
+data class TreeAnalytics(
+    val nodeCount: Int,
+    val height: Int,
+    val minValue: Int?,
+    val maxValue: Int?,
+    val leafCount: Int,
+    val isBalanced: Boolean,
+    val inorder: List<Int>,
+    val preorder: List<Int>,
+    val postorder: List<Int>
+)
+
 object BstEngine {
-    const val MAX_NODES = 31
+    const val MAX_NODES = 63
 
     val defaultSampleValues = listOf(50, 28, 72, 16, 42, 64, 90)
 
@@ -145,6 +157,42 @@ object BstEngine {
         return 1 + maxOf(height(node.left), height(node.right))
     }
 
+    fun countLeaves(node: BstNode?): Int {
+        if (node == null) return 0
+        if (node.left == null && node.right == null) return 1
+        return countLeaves(node.left) + countLeaves(node.right)
+    }
+
+    fun isBalanced(node: BstNode?): Boolean {
+        fun check(n: BstNode?): Int {
+            if (n == null) return 0
+            val lh = check(n.left)
+            if (lh == -1) return -1
+            val rh = check(n.right)
+            if (rh == -1) return -1
+            if (kotlin.math.abs(lh - rh) > 1) return -1
+            return 1 + maxOf(lh, rh)
+        }
+        return check(node) != -1
+    }
+
+    fun analyze(root: BstNode?): TreeAnalytics {
+        val inorder = traverse(root, TraversalOrder.INORDER).visitedOrder
+        val preorder = traverse(root, TraversalOrder.PREORDER).visitedOrder
+        val postorder = traverse(root, TraversalOrder.POSTORDER).visitedOrder
+        return TreeAnalytics(
+            nodeCount = countNodes(root),
+            height = height(root),
+            minValue = inorder.firstOrNull(),
+            maxValue = inorder.lastOrNull(),
+            leafCount = countLeaves(root),
+            isBalanced = isBalanced(root),
+            inorder = inorder,
+            preorder = preorder,
+            postorder = postorder
+        )
+    }
+
     fun toPreorderValues(node: BstNode?): List<Int> {
         if (node == null) return emptyList()
         return listOf(node.value) + toPreorderValues(node.left) + toPreorderValues(node.right)
@@ -158,7 +206,7 @@ object BstEngine {
                 value = value,
                 parentValue = null,
                 isLeft = false,
-                descriptionUz = "$value asosiy bosh orol (ildiz) sifatida qurildi!"
+                descriptionUz = "1-bosqich: Daraxt bo‘sh edi, $value asosiy Ildiz (Root) sifatida o‘rnatildi!"
             )
             return BstOperationResult(
                 root = newRoot,
@@ -186,13 +234,13 @@ object BstEngine {
                             nodeValue = cursor.value,
                             targetValue = value,
                             goLeft = null,
-                            descriptionUz = "$value == ${cursor.value} → bu orol xaritada allaqachon bor!"
+                            descriptionUz = "$comparisons-bosqich (${cursor.value}-orol): $value == ${cursor.value} → bu qiymat xaritada allaqachon mavjud."
                         )
                     )
                     steps.add(
                         BstStep.AlreadyExists(
                             value = value,
-                            descriptionUz = "BST qoidasiga ko‘ra bir xil raqamli orol qayta qo‘shilmaydi."
+                            descriptionUz = "BST qoidasi: bir xil qiymatli tugun ikki marta qo‘shilmaydi."
                         )
                     )
                     return BstOperationResult(
@@ -204,12 +252,13 @@ object BstEngine {
                     )
                 }
                 value < cursor.value -> {
+                    val nextHint = if (cursor.left == null) "chap o‘rin bo‘sh" else "chap shoxga o‘tamiz"
                     steps.add(
                         BstStep.Compare(
                             nodeValue = cursor.value,
                             targetValue = value,
                             goLeft = true,
-                            descriptionUz = "$value < ${cursor.value} → chap ko‘prikdan yuramiz"
+                            descriptionUz = "$comparisons-bosqich (${cursor.value}-orol): $value < ${cursor.value} → kichik son chapga ketadi ($nextHint)."
                         )
                     )
                     parent = cursor
@@ -217,12 +266,13 @@ object BstEngine {
                     cursor = cursor.left
                 }
                 else -> {
+                    val nextHint = if (cursor.right == null) "o‘ng o‘rin bo‘sh" else "o‘ng shoxga o‘tamiz"
                     steps.add(
                         BstStep.Compare(
                             nodeValue = cursor.value,
                             targetValue = value,
                             goLeft = false,
-                            descriptionUz = "$value > ${cursor.value} → o‘ng ko‘prikdan yuramiz"
+                            descriptionUz = "$comparisons-bosqich (${cursor.value}-orol): $value > ${cursor.value} → katta son o‘ngga ketadi ($nextHint)."
                         )
                     )
                     parent = cursor
@@ -236,7 +286,7 @@ object BstEngine {
             steps.add(
                 BstStep.LimitReached(
                     maxNodes = MAX_NODES,
-                    descriptionUz = "Xaritada eng ko‘pi bilan $MAX_NODES ta orol bo‘lishi mumkin."
+                    descriptionUz = "Xaritada eng ko‘pi bilan $MAX_NODES ta orol joylashtirish mumkin."
                 )
             )
             return BstOperationResult(
@@ -250,12 +300,13 @@ object BstEngine {
 
         val updatedRoot = insertInternal(root, value)
         val sideUz = if (isLeft) "chap" else "o‘ng"
+        val stageNum = comparisons + 1
         steps.add(
             BstStep.Inserted(
                 value = value,
                 parentValue = parent?.value,
                 isLeft = isLeft,
-                descriptionUz = "$value oroli ${parent?.value} ning $sideUz ko‘prigiga joylashtirildi!"
+                descriptionUz = "$stageNum-bosqich (Yakun): $value oroli ${parent?.value} ning $sideUz ko‘prigiga joylashdi!"
             )
         )
         path.add(value)
@@ -301,14 +352,14 @@ object BstEngine {
                             nodeValue = cursor.value,
                             targetValue = target,
                             goLeft = null,
-                            descriptionUz = "$target == ${cursor.value} → Xazina topildi!"
+                            descriptionUz = "$comparisons-bosqich (${cursor.value}-orol): $target == ${cursor.value} → Mos keldi!"
                         )
                     )
                     steps.add(
                         BstStep.Found(
                             value = target,
                             comparisons = comparisons,
-                            descriptionUz = "$target-oroldagi xazina $comparisons ta solishtirishda topildi!"
+                            descriptionUz = "Xulosa: $target-xazina atigi $comparisons ta taqqoslashda topildi!"
                         )
                     )
                     return BstOperationResult(
@@ -325,7 +376,7 @@ object BstEngine {
                             nodeValue = cursor.value,
                             targetValue = target,
                             goLeft = true,
-                            descriptionUz = "$target < ${cursor.value} → chap ko‘prikka burilamiz"
+                            descriptionUz = "$comparisons-bosqich (${cursor.value}-orol): $target < ${cursor.value} → o‘ng qanot e'tiborsiz qoldirilib, chapga o‘tiladi."
                         )
                     )
                     cursor = cursor.left
@@ -336,7 +387,7 @@ object BstEngine {
                             nodeValue = cursor.value,
                             targetValue = target,
                             goLeft = false,
-                            descriptionUz = "$target > ${cursor.value} → o‘ng ko‘prikka burilamiz"
+                            descriptionUz = "$comparisons-bosqich (${cursor.value}-orol): $target > ${cursor.value} → chap qanot e'tiborsiz qoldirilib, o‘ngga o‘tiladi."
                         )
                     )
                     cursor = cursor.right
@@ -348,7 +399,7 @@ object BstEngine {
             BstStep.NotFound(
                 targetValue = target,
                 comparisons = comparisons,
-                descriptionUz = "$target-xazina bu labirintda yo‘q ($comparisons ta qadam tekshirildi)."
+                descriptionUz = "Xulosa: $target-xazina topilmadi ($comparisons ta bosqich tekshirildi, bo‘sh yo‘lga chiqildi)."
             )
         )
         return BstOperationResult(
@@ -376,12 +427,17 @@ object BstEngine {
         fun visitNode(node: BstNode) {
             val idx = visited.size + 1
             visited.add(node.value)
+            val reason = when (order) {
+                TraversalOrder.INORDER -> "chap shoxdan so‘ng o‘qildi"
+                TraversalOrder.PREORDER -> "farzandlardan oldin qayd etildi"
+                TraversalOrder.POSTORDER -> "ikkala shoxdan keyin yopildi"
+            }
             steps.add(
                 BstStep.Visit(
                     value = node.value,
                     order = order,
                     stepOrderIndex = idx,
-                    descriptionUz = "#$idx: ${node.value}-orol (${order.labelUz})"
+                    descriptionUz = "$idx-bosqich (${order.labelUz}): ${node.value}-orol $reason."
                 )
             )
         }
@@ -417,9 +473,6 @@ object BstEngine {
         )
     }
 
-    /**
-     * Finds the exact parent and side where `newValue` should be inserted in `root`.
-     */
     fun expectedInsertTarget(root: BstNode?, newValue: Int): Pair<Int, Boolean>? {
         if (root == null) return null
         var cursor: BstNode? = root
@@ -450,7 +503,7 @@ object BstEngine {
         val totalNodes = countNodes(root)
         val treeHeight = height(root).coerceAtLeast(1)
 
-        // Assign inorder x-indices so nodes never overlap horizontally
+        // Assign inorder x-indices so nodes never overlap horizontally even on 25–40 node trees
         val xIndices = mutableMapOf<Int, Int>()
         var inorderCounter = 0
         fun assignInorder(node: BstNode?) {
@@ -467,11 +520,15 @@ object BstEngine {
 
         val denomX = (totalNodes - 1).coerceAtLeast(1).toFloat()
         val maxDepthForSlots = treeHeight.toFloat()
+        val xPadding = if (totalNodes > 14) 0.05f else 0.1f
+        val xSpan = 1f - 2f * xPadding
+        val yTop = if (treeHeight > 5) 0.08f else 0.12f
+        val ySpan = if (treeHeight > 5) 0.78f else 0.70f
 
         fun collect(node: BstNode, depth: Int, parent: BstNode?) {
             val idx = xIndices[node.value] ?: 0
-            val xNorm = if (totalNodes == 1) 0.5f else 0.1f + 0.8f * (idx / denomX)
-            val yNorm = if (treeHeight == 1) 0.25f else 0.12f + 0.70f * (depth.toFloat() / maxDepthForSlots)
+            val xNorm = if (totalNodes == 1) 0.5f else xPadding + xSpan * (idx / denomX)
+            val yNorm = if (treeHeight == 1) 0.28f else yTop + ySpan * (depth.toFloat() / maxDepthForSlots)
 
             nodes.add(
                 PositionedNode(
@@ -495,8 +552,8 @@ object BstEngine {
                 )
             }
 
-            val childY = 0.12f + 0.70f * ((depth + 1).toFloat() / maxDepthForSlots)
-            val horizontalOffset = (0.36f / (1 shl depth).coerceAtLeast(1)).coerceAtLeast(0.055f)
+            val childY = yTop + ySpan * ((depth + 1).toFloat() / maxDepthForSlots)
+            val horizontalOffset = (0.36f / (1 shl depth.coerceAtMost(6)).coerceAtLeast(1)).coerceAtLeast(0.045f)
 
             if (node.left != null) {
                 collect(node.left, depth + 1, node)
@@ -506,8 +563,8 @@ object BstEngine {
                         parentValue = node.value,
                         isLeft = true,
                         depth = depth + 1,
-                        xNormalized = (xNorm - horizontalOffset).coerceIn(0.06f, 0.94f),
-                        yNormalized = childY.coerceIn(0.12f, 0.92f)
+                        xNormalized = (xNorm - horizontalOffset).coerceIn(0.05f, 0.95f),
+                        yNormalized = childY.coerceIn(0.10f, 0.92f)
                     )
                 )
             }
@@ -520,8 +577,8 @@ object BstEngine {
                         parentValue = node.value,
                         isLeft = false,
                         depth = depth + 1,
-                        xNormalized = (xNorm + horizontalOffset).coerceIn(0.06f, 0.94f),
-                        yNormalized = childY.coerceIn(0.12f, 0.92f)
+                        xNormalized = (xNorm + horizontalOffset).coerceIn(0.05f, 0.95f),
+                        yNormalized = childY.coerceIn(0.10f, 0.92f)
                     )
                 )
             }

@@ -1,12 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,15 +37,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -48,18 +58,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.bst.BstLayout
 import com.example.domain.bst.GhostSlot
-import com.example.ui.theme.IslandStoneRim
-import com.example.ui.theme.IslandStoneTop
+import com.example.ui.theme.GameAbyssSurface
+import com.example.ui.theme.GameGoldRim
+import com.example.ui.theme.IslandCliffLit
+import com.example.ui.theme.IslandCliffShade
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.LagoonNightDeep
-import com.example.ui.theme.LagoonNightLight
 import com.example.ui.theme.LagoonWaterDeep
 import com.example.ui.theme.LagoonWaterLight
 import com.example.ui.theme.RopeBridgeBrown
+import com.example.ui.theme.RopeBridgeShadow
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.TreasureGold
 import com.example.ui.theme.TreasureGoldBright
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 @Composable
 fun TreasureMapCanvas(
@@ -73,71 +87,86 @@ fun TreasureMapCanvas(
     showGhostSlots: Boolean,
     onNodeTapped: (Int) -> Unit,
     onGhostSlotTapped: ((GhostSlot) -> Unit)? = null,
+    worldTopInset: androidx.compose.ui.unit.Dp = 0.dp,
+    worldBottomInset: androidx.compose.ui.unit.Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    val darkTheme = isSystemInDarkTheme()
     val textMeasurer = rememberTextMeasurer()
 
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
     val pulseScale by animateFloatAsState(
-        targetValue = if (highlightedNode != null) 1.14f else 1f,
+        targetValue = if (highlightedNode != null) 1.12f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 350f),
-        label = "nodePulse"
+        label = "islandPulse"
     )
 
-    val waterBrush = if (darkTheme) {
-        Brush.verticalGradient(listOf(LagoonNightLight, LagoonNightDeep))
-    } else {
-        Brush.verticalGradient(listOf(LagoonWaterLight, LagoonWaterDeep))
-    }
+    val infiniteTransition = rememberInfiniteTransition(label = "worldLoop")
+    val worldPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "worldPhase"
+    )
 
+    val canvasBgBrush = Brush.radialGradient(
+        colors = listOf(
+            LagoonWaterLight,
+            Color(0xFF08283B),
+            LagoonWaterDeep
+        )
+    )
+
+    val isDense = layout.nodeCount > 14
     val nodeLabelStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 15.sp,
-        color = Color.White
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = if (isDense) 12.sp else 15.sp,
+        color = Color(0xFFFFFFFF)
     )
     val badgeLabelStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 10.sp,
-        color = Color(0xFF1C1917)
+        color = Color(0xFF1E1002)
     )
     val ghostLabelStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        color = if (darkTheme) TreasureGoldBright else Color(0xFF78350F)
+        fontSize = 18.sp,
+        color = TreasureGoldBright
     )
 
     Box(
         modifier = modifier
-            .background(waterBrush)
+            .background(canvasBgBrush)
             .testTag("treasure_map_canvas")
     ) {
         if (layout.nodes.isEmpty()) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(24.dp),
+                    .padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AccountTree,
+                    imageVector = Icons.Rounded.Explore,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                    modifier = Modifier.size(48.dp)
+                    tint = TreasureGold.copy(alpha = 0.85f),
+                    modifier = Modifier.size(56.dp)
                 )
                 Text(
-                    text = "Xarita hozircha bo‘sh",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "3D Xazina dengizi bo‘sh",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White
                 )
                 Text(
-                    text = "Pastdan son kiriting va «Qo‘shish» tugmasini bosing.",
+                    text = "Pastdagi panelga son kiriting va «Qo‘shish» tugmasini bosing — birinchi orol paydo bo‘ladi!",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -148,27 +177,30 @@ fun TreasureMapCanvas(
                     .fillMaxSize()
                     .pointerInput(layout) {
                         detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(0.7f, 2.4f)
+                            scale = (scale * zoom).coerceIn(0.65f, 3.2f)
                             panOffset = Offset(
-                                x = (panOffset.x + pan.x).coerceIn(-size.width * 0.6f, size.width * 0.6f),
-                                y = (panOffset.y + pan.y).coerceIn(-size.height * 0.5f, size.height * 0.5f)
+                                x = (panOffset.x + pan.x).coerceIn(-size.width * 0.85f, size.width * 0.85f),
+                                y = (panOffset.y + pan.y).coerceIn(-size.height * 0.75f, size.height * 0.75f)
                             )
                         }
                     }
-                    .pointerInput(layout, showGhostSlots, scale, panOffset) {
+                    .pointerInput(layout, showGhostSlots, scale, panOffset, worldTopInset, worldBottomInset) {
                         detectTapGestures { tapOffset ->
                             val w = size.width.toFloat()
                             val h = size.height.toFloat()
-                            val center = Offset(w / 2f, h / 2f)
+                            val topPad = worldTopInset.toPx()
+                            val bottomPad = worldBottomInset.toPx()
+                            val playHeight = (h - topPad - bottomPad).coerceAtLeast(h * 0.35f)
+                            val center = Offset(w / 2f, topPad + playHeight / 2f)
                             val worldTap = (tapOffset - center - panOffset) / scale + center
 
-                            val baseRadius = (minOf(w, h) * 0.062f).coerceIn(32f, 54f)
-                            val hitRadius = baseRadius * 1.45f
+                            val baseRadius = (minOf(w, playHeight) * 0.082f).coerceIn(32f, 58f)
+                            val hitRadius = baseRadius * 1.55f
 
                             if (showGhostSlots && onGhostSlotTapped != null) {
                                 val hitGhost = layout.ghostSlots.firstOrNull { slot ->
                                     val gx = slot.xNormalized * w
-                                    val gy = slot.yNormalized * h
+                                    val gy = topPad + slot.yNormalized * playHeight
                                     hypot(worldTap.x - gx, worldTap.y - gy) <= hitRadius
                                 }
                                 if (hitGhost != null) {
@@ -177,11 +209,13 @@ fun TreasureMapCanvas(
                                 }
                             }
 
-                            val hitNode = layout.nodes.firstOrNull { node ->
-                                val nx = node.xNormalized * w
-                                val ny = node.yNormalized * h
-                                hypot(worldTap.x - nx, worldTap.y - ny) <= hitRadius
-                            }
+                            val hitNode = layout.nodes
+                                .sortedByDescending { it.yNormalized }
+                                .firstOrNull { node ->
+                                    val nx = node.xNormalized * w
+                                    val ny = topPad + node.yNormalized * playHeight
+                                    hypot(worldTap.x - nx, worldTap.y - ny) <= hitRadius
+                                }
                             if (hitNode != null) {
                                 onNodeTapped(hitNode.value)
                             }
@@ -190,54 +224,83 @@ fun TreasureMapCanvas(
             ) {
                 val w = size.width
                 val h = size.height
-                val center = Offset(w / 2f, h / 2f)
+                val topPad = worldTopInset.toPx()
+                val bottomPad = worldBottomInset.toPx()
+                val playHeight = (h - topPad - bottomPad).coerceAtLeast(h * 0.35f)
+                val center = Offset(w / 2f, topPad + playHeight / 2f)
 
                 fun toScreen(xNorm: Float, yNorm: Float): Offset {
-                    val raw = Offset(xNorm * w, yNorm * h)
+                    val raw = Offset(xNorm * w, topPad + yNorm * playHeight)
                     return (raw - center) * scale + center + panOffset
                 }
 
-                // Subtle map wave rings
-                val ringColor = if (darkTheme) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.30f)
-                for (r in 1..4) {
-                    drawCircle(
-                        color = ringColor,
-                        radius = minOf(w, h) * (0.18f * r),
-                        center = center + panOffset * 0.35f,
-                        style = Stroke(width = 2f)
+                // 1. 3D Perspective Sea Floor / Constellation Depth Lines & Waves
+                drawLagoonAtmosphere(w, h, worldPhase)
+
+                val densityScale = when {
+                    layout.nodeCount > 24 -> 0.62f
+                    layout.nodeCount > 14 -> 0.76f
+                    else -> 1f
+                }
+                val baseRx = ((minOf(w, playHeight) * 0.085f).coerceIn(22.dp.toPx(), 36.dp.toPx()) * densityScale) * scale
+                val baseRy = baseRx * 0.58f
+
+                // 2. 3D Wooden & Mana Rope Bridges between islands
+                for (edge in layout.edges) {
+                    val from = layout.findNode(edge.fromValue) ?: continue
+                    val to = layout.findNode(edge.toValue) ?: continue
+                    val p1 = toScreen(from.xNormalized, from.yNormalized)
+                    val p2 = toScreen(to.xNormalized, to.yNormalized)
+
+                    val isActiveEdge = activeEdge == (edge.fromValue to edge.toValue) ||
+                        (visitedNodes.contains(edge.fromValue) && visitedNodes.contains(edge.toValue))
+
+                    draw3DRopeBridge(
+                        p1 = p1,
+                        p2 = p2,
+                        isLit = isActiveEdge,
+                        scale = scale,
+                        worldPhase = worldPhase
                     )
                 }
 
-                val baseRadius = (minOf(w, h) * 0.056f).coerceIn(22.dp.toPx(), 34.dp.toPx()) * scale
-
-                // Draw Ghost Slots for INSERT quest
+                // 3. Holographic 3D Ghost Portals (for INSERT Quests)
                 if (showGhostSlots) {
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), worldPhase * 15f)
                     for (slot in layout.ghostSlots) {
                         val parentNode = layout.findNode(slot.parentValue) ?: continue
                         val start = toScreen(parentNode.xNormalized, parentNode.yNormalized)
                         val end = toScreen(slot.xNormalized, slot.yNormalized)
 
                         drawLine(
-                            color = TreasureGold.copy(alpha = 0.55f),
+                            color = TreasureGold.copy(alpha = 0.7f),
                             start = start,
                             end = end,
-                            strokeWidth = 3.dp.toPx(),
+                            strokeWidth = 2.5.dp.toPx(),
                             pathEffect = dashEffect
                         )
 
-                        val slotRadius = baseRadius * 0.82f
-                        drawCircle(
-                            color = TreasureGold.copy(alpha = 0.22f),
-                            radius = slotRadius,
-                            center = end
+                        val portalRx = baseRx * 0.88f
+                        val portalRy = baseRy * 0.88f
+                        drawOval(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    TreasureGoldBright.copy(alpha = 0.36f),
+                                    TreasureGold.copy(alpha = 0.08f)
+                                ),
+                                center = end,
+                                radius = portalRx
+                            ),
+                            topLeft = Offset(end.x - portalRx, end.y - portalRy),
+                            size = Size(portalRx * 2f, portalRy * 2f)
                         )
-                        drawCircle(
-                            color = TreasureGold,
-                            radius = slotRadius,
-                            center = end,
-                            style = Stroke(width = 2.5.dp.toPx(), pathEffect = dashEffect)
+                        drawOval(
+                            color = TreasureGoldBright,
+                            topLeft = Offset(end.x - portalRx, end.y - portalRy),
+                            size = Size(portalRx * 2f, portalRy * 2f),
+                            style = Stroke(width = 2.2.dp.toPx(), pathEffect = dashEffect)
                         )
+
                         val plusLayout = textMeasurer.measure("+", ghostLabelStyle)
                         drawText(
                             textLayoutResult = plusLayout,
@@ -249,159 +312,56 @@ fun TreasureMapCanvas(
                     }
                 }
 
-                // Draw Rope Bridges (edges)
-                for (edge in layout.edges) {
-                    val from = layout.findNode(edge.fromValue) ?: continue
-                    val to = layout.findNode(edge.toValue) ?: continue
-                    val p1 = toScreen(from.xNormalized, from.yNormalized)
-                    val p2 = toScreen(to.xNormalized, to.yNormalized)
+                // 4. 3D Floating Isometric Islands sorted back-to-front (Painter's algorithm)
+                val sortedNodes = layout.nodes.sortedBy { it.yNormalized }
+                for (node in sortedNodes) {
+                    val bobY = sin(worldPhase + node.value * 0.45f) * 2.8.dp.toPx() * scale
+                    val screenPos = toScreen(node.xNormalized, node.yNormalized) + Offset(0f, bobY)
 
-                    val isActiveEdge = activeEdge == (edge.fromValue to edge.toValue) ||
-                        (visitedNodes.contains(edge.fromValue) && visitedNodes.contains(edge.toValue))
-
-                    val mid = Offset((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f + 12f * scale)
-                    val path = Path().apply {
-                        moveTo(p1.x, p1.y)
-                        quadraticTo(mid.x, mid.y, p2.x, p2.y)
-                    }
-
-                    // Bridge shadow
-                    drawPath(
-                        path = path,
-                        color = Color.Black.copy(alpha = 0.14f),
-                        style = Stroke(width = (7.dp.toPx() * scale), cap = StrokeCap.Round)
-                    )
-                    // Bridge wood / golden trail
-                    drawPath(
-                        path = path,
-                        color = if (isActiveEdge) TreasureGold else RopeBridgeBrown,
-                        style = Stroke(width = (4.5.dp.toPx() * scale), cap = StrokeCap.Round)
-                    )
-                    if (isActiveEdge) {
-                        drawPath(
-                            path = path,
-                            color = TreasureGoldBright.copy(alpha = 0.7f),
-                            style = Stroke(
-                                width = (2.dp.toPx() * scale),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                            )
-                        )
-                    }
-                }
-
-                // Draw Stone Islands & Golden Medallions (nodes)
-                for (node in layout.nodes) {
-                    val centerPos = toScreen(node.xNormalized, node.yNormalized)
                     val isHighlighted = node.value == highlightedNode
                     val isFound = node.value == foundNode
                     val isError = node.value == errorNode
                     val isVisited = node.value in visitedNodes
-                    val radius = if (isHighlighted) baseRadius * pulseScale else baseRadius
+                    val islandScale = if (isHighlighted) pulseScale else 1f
 
-                    // Outer halo for active / found / error
-                    when {
-                        isError -> drawCircle(
-                            color = RubyError.copy(alpha = 0.35f),
-                            radius = radius * 1.35f,
-                            center = centerPos
-                        )
-                        isFound -> drawCircle(
-                            color = TreasureGoldBright.copy(alpha = 0.45f),
-                            radius = radius * 1.4f,
-                            center = centerPos
-                        )
-                        isHighlighted -> drawCircle(
-                            color = TreasureGold.copy(alpha = 0.35f),
-                            radius = radius * 1.3f,
-                            center = centerPos
-                        )
-                    }
-
-                    // Water shadow under island
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        radius = radius * 1.03f,
-                        center = centerPos + Offset(0f, 4.dp.toPx())
+                    draw3DIsometricIsland(
+                        center = screenPos,
+                        rx = baseRx * islandScale,
+                        ry = baseRy * islandScale,
+                        scale = scale * islandScale,
+                        value = node.value,
+                        orderIndex = visitedSequence.indexOf(node.value),
+                        isHighlighted = isHighlighted,
+                        isFound = isFound,
+                        isError = isError,
+                        isVisited = isVisited,
+                        worldPhase = worldPhase,
+                        textMeasurer = textMeasurer,
+                        nodeLabelStyle = nodeLabelStyle,
+                        badgeLabelStyle = badgeLabelStyle
                     )
-
-                    val fillColor = when {
-                        isError -> RubyError
-                        isFound -> Color(0xFFD97706)
-                        isHighlighted -> Color(0xFF0F766E)
-                        isVisited -> Color(0xFF15803D)
-                        else -> IslandStoneTop
-                    }
-
-                    val rimColor = when {
-                        isFound || isHighlighted -> TreasureGoldBright
-                        isVisited -> TreasureGold
-                        else -> IslandStoneRim
-                    }
-
-                    // Stone island body
-                    drawCircle(
-                        color = fillColor,
-                        radius = radius,
-                        center = centerPos
-                    )
-                    // Golden / stone rim
-                    drawCircle(
-                        color = rimColor,
-                        radius = radius,
-                        center = centerPos,
-                        style = Stroke(width = (3.dp.toPx() * scale).coerceAtLeast(2f))
-                    )
-
-                    val textResult = textMeasurer.measure(node.value.toString(), nodeLabelStyle)
-                    drawText(
-                        textLayoutResult = textResult,
-                        topLeft = Offset(
-                            centerPos.x - textResult.size.width / 2f,
-                            centerPos.y - textResult.size.height / 2f
-                        )
-                    )
-
-                    // Order badge (#1, #2...) during traversal or quest sequence
-                    val orderIdx = visitedSequence.indexOf(node.value)
-                    if (orderIdx >= 0) {
-                        val badgeCenter = Offset(centerPos.x + radius * 0.72f, centerPos.y - radius * 0.72f)
-                        val badgeRadius = (11.dp.toPx() * scale).coerceAtLeast(10.dp.toPx())
-                        drawCircle(
-                            color = TreasureGoldBright,
-                            radius = badgeRadius,
-                            center = badgeCenter
-                        )
-                        val badgeText = textMeasurer.measure("${orderIdx + 1}", badgeLabelStyle)
-                        drawText(
-                            textLayoutResult = badgeText,
-                            topLeft = Offset(
-                                badgeCenter.x - badgeText.size.width / 2f,
-                                badgeCenter.y - badgeText.size.height / 2f
-                            )
-                        )
-                    }
                 }
             }
         }
 
-        // Top-right reset zoom button + node count badge
+        // Top-right HUD badge: island count, height & reset camera button
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(10.dp),
+                .padding(top = worldTopInset + 6.dp, end = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (layout.nodeCount > 0) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                    tonalElevation = 2.dp
+                    shape = RoundedCornerShape(50),
+                    color = GameAbyssSurface.copy(alpha = 0.85f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, GameGoldRim.copy(alpha = 0.5f))
                 ) {
                     Text(
                         text = "${layout.nodeCount} orol · H=${layout.height}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = TreasureGoldBright,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -412,14 +372,339 @@ fun TreasureMapCanvas(
                         scale = 1f
                         panOffset = Offset.Zero
                     },
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = GameAbyssSurface.copy(alpha = 0.9f),
+                        contentColor = TreasureGoldBright
+                    ),
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CenterFocusStrong,
-                        contentDescription = "Xaritani markazlashtirish"
+                        contentDescription = "Kamerani markazlashtirish"
                     )
                 }
             }
         }
+    }
+}
+
+private fun DrawScope.drawLagoonAtmosphere(w: Float, h: Float, worldPhase: Float) {
+    // Subtle 3D perspective depth lines converging toward the top horizon
+    val perspectiveColor = Color(0xFF38BDF8).copy(alpha = 0.08f)
+    val horizonY = h * 0.05f
+    val vanishX = w * 0.5f
+    val rays = 8
+    for (i in -rays..rays) {
+        val bottomX = vanishX + i * (w * 0.14f)
+        drawLine(
+            color = perspectiveColor,
+            start = Offset(vanishX + i * (w * 0.04f), horizonY),
+            end = Offset(bottomX, h),
+            strokeWidth = 1.dp.toPx()
+        )
+    }
+
+    // Horizontal water perspective bands
+    for (row in 1..7) {
+        val t = row / 8f
+        val y = h * (t * t * 0.85f + 0.12f)
+        drawLine(
+            color = Color(0xFF38BDF8).copy(alpha = 0.05f + t * 0.05f),
+            start = Offset(0f, y),
+            end = Offset(w, y),
+            strokeWidth = 1.dp.toPx()
+        )
+    }
+
+    // Soft ambient fireflies / magical sea spores
+    for (i in 0 until 14) {
+        val fx = ((sin(worldPhase * 0.5f + i * 1.7f) * 0.35f + 0.5f) * w + i * 37f) % w
+        val fy = ((cos(worldPhase * 0.4f + i * 2.3f) * 0.35f + 0.5f) * h + i * 53f) % h
+        val alpha = 0.25f + 0.25f * sin(worldPhase * 2f + i)
+        drawCircle(
+            color = TreasureGoldBright.copy(alpha = alpha.coerceIn(0.08f, 0.55f)),
+            radius = (1.8f + (i % 3)).dp.toPx(),
+            center = Offset(fx, fy)
+        )
+    }
+}
+
+private fun DrawScope.draw3DRopeBridge(
+    p1: Offset,
+    p2: Offset,
+    isLit: Boolean,
+    scale: Float,
+    worldPhase: Float
+) {
+    val sag = 12f * scale
+    val mid = Offset((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f + sag)
+    val bridgePath = Path().apply {
+        moveTo(p1.x, p1.y)
+        quadraticTo(mid.x, mid.y, p2.x, p2.y)
+    }
+
+    // Drop shadow on water
+    val shadowOffset = Offset(0f, 14.dp.toPx() * scale)
+    val shadowPath = Path().apply {
+        moveTo(p1.x + shadowOffset.x, p1.y + shadowOffset.y)
+        quadraticTo(
+            mid.x + shadowOffset.x,
+            mid.y + shadowOffset.y,
+            p2.x + shadowOffset.x,
+            p2.y + shadowOffset.y
+        )
+    }
+    drawPath(
+        path = shadowPath,
+        color = Color.Black.copy(alpha = 0.32f),
+        style = Stroke(width = 5.dp.toPx() * scale, cap = StrokeCap.Round)
+    )
+
+    // Magical glow halo when traversed/active
+    if (isLit) {
+        drawPath(
+            path = bridgePath,
+            color = TreasureGold.copy(alpha = 0.35f + 0.15f * sin(worldPhase * 3f)),
+            style = Stroke(width = 10.dp.toPx() * scale, cap = StrokeCap.Round)
+        )
+    }
+
+    // Thick wooden plank base
+    drawPath(
+        path = bridgePath,
+        color = if (isLit) GameGoldRim else RopeBridgeShadow,
+        style = Stroke(width = 6.dp.toPx() * scale, cap = StrokeCap.Round)
+    )
+    drawPath(
+        path = bridgePath,
+        color = if (isLit) TreasureGoldBright else RopeBridgeBrown,
+        style = Stroke(width = 3.2.dp.toPx() * scale, cap = StrokeCap.Round)
+    )
+
+    // Cross planks / glowing stepping stones along curve
+    val steps = 5
+    for (i in 1 until steps) {
+        val t = i / steps.toFloat()
+        val inv = 1f - t
+        val pt = Offset(
+            x = inv * inv * p1.x + 2f * inv * t * mid.x + t * t * p2.x,
+            y = inv * inv * p1.y + 2f * inv * t * mid.y + t * t * p2.y
+        )
+        drawCircle(
+            color = if (isLit) TreasureGoldBright else Color(0xFF472C12),
+            radius = 2.6.dp.toPx() * scale,
+            center = pt
+        )
+    }
+}
+
+private fun DrawScope.draw3DIsometricIsland(
+    center: Offset,
+    rx: Float,
+    ry: Float,
+    scale: Float,
+    value: Int,
+    orderIndex: Int,
+    isHighlighted: Boolean,
+    isFound: Boolean,
+    isError: Boolean,
+    isVisited: Boolean,
+    worldPhase: Float,
+    textMeasurer: TextMeasurer,
+    nodeLabelStyle: TextStyle,
+    badgeLabelStyle: TextStyle
+) {
+    val cliffDepth = rx * 0.62f
+
+    // 1. Water caustic shadow & animated lagoon ripple beneath the floating island
+    val waterCenter = center + Offset(0f, cliffDepth + ry * 0.45f)
+    val rippleExpand = 1f + 0.08f * sin(worldPhase * 2f + value)
+    drawOval(
+        color = Color.Black.copy(alpha = 0.45f),
+        topLeft = Offset(waterCenter.x - rx * 0.92f, waterCenter.y - ry * 0.72f),
+        size = Size(rx * 1.84f, ry * 1.44f)
+    )
+    drawOval(
+        color = when {
+            isError -> RubyError.copy(alpha = 0.45f)
+            isFound -> TreasureGoldBright.copy(alpha = 0.55f)
+            isHighlighted -> Color(0xFF38BDF8).copy(alpha = 0.5f)
+            isVisited -> Color(0xFF34D399).copy(alpha = 0.4f)
+            else -> Color(0xFF38BDF8).copy(alpha = 0.22f)
+        },
+        topLeft = Offset(waterCenter.x - rx * 1.15f * rippleExpand, waterCenter.y - ry * 0.92f * rippleExpand),
+        size = Size(rx * 2.3f * rippleExpand, ry * 1.84f * rippleExpand),
+        style = Stroke(width = 1.6.dp.toPx() * scale)
+    )
+
+    // 2. 3D Tapered Rocky Cliff Prism (Left lit facet + Right shaded facet)
+    val leftCliff = Path().apply {
+        moveTo(center.x - rx, center.y)
+        lineTo(center.x, center.y + ry)
+        lineTo(center.x, center.y + ry + cliffDepth * 0.85f)
+        lineTo(center.x - rx * 0.52f, center.y + cliffDepth)
+        close()
+    }
+    val rightCliff = Path().apply {
+        moveTo(center.x, center.y + ry)
+        lineTo(center.x + rx, center.y)
+        lineTo(center.x + rx * 0.52f, center.y + cliffDepth)
+        lineTo(center.x, center.y + ry + cliffDepth * 0.85f)
+        close()
+    }
+    drawPath(path = leftCliff, color = IslandCliffLit)
+    drawPath(path = rightCliff, color = IslandCliffShade)
+
+    // Crystal rune glow line on the cliff face
+    drawLine(
+        color = when {
+            isError -> RubyError
+            isFound || isHighlighted -> TreasureGoldBright
+            isVisited -> Color(0xFF34D399)
+            else -> Color(0xFF38BDF8).copy(alpha = 0.45f)
+        },
+        start = Offset(center.x - rx * 0.3f, center.y + ry * 0.7f),
+        end = Offset(center.x - rx * 0.18f, center.y + cliffDepth * 0.9f),
+        strokeWidth = 2.dp.toPx() * scale,
+        cap = StrokeCap.Round
+    )
+
+    // 3. Beacon Halo for Highlighted / Found / Error states
+    if (isFound || isHighlighted || isError) {
+        val auraColor = when {
+            isError -> RubyError
+            isFound -> TreasureGoldBright
+            else -> Color(0xFF38BDF8)
+        }
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(auraColor.copy(alpha = 0.48f), Color.Transparent),
+                center = center,
+                radius = rx * 1.45f
+            ),
+            topLeft = Offset(center.x - rx * 1.45f, center.y - ry * 1.45f),
+            size = Size(rx * 2.9f, ry * 2.9f)
+        )
+    }
+
+    // 4. 3D Island Top Turf / Golden Altar Platform
+    val topStartColor = when {
+        isError -> Color(0xFFDC2626)
+        isFound -> Color(0xFFFBBF24)
+        isHighlighted -> Color(0xFF0EA5E9)
+        isVisited -> Color(0xFF10B981)
+        else -> Color(0xFF14B8A6)
+    }
+    val topEndColor = when {
+        isError -> Color(0xFF7F1D1D)
+        isFound -> Color(0xFFB45309)
+        isHighlighted -> Color(0xFF0369A1)
+        isVisited -> Color(0xFF047857)
+        else -> Color(0xFF0F766E)
+    }
+    val rimColor = when {
+        isError -> Color(0xFFFCA5A5)
+        isFound || isHighlighted -> TreasureGoldBright
+        isVisited -> Color(0xFF6EE7B7)
+        else -> Color(0xFF5EEAD4)
+    }
+
+    drawOval(
+        brush = Brush.verticalGradient(
+            colors = listOf(topStartColor, topEndColor),
+            startY = center.y - ry,
+            endY = center.y + ry
+        ),
+        topLeft = Offset(center.x - rx, center.y - ry),
+        size = Size(rx * 2f, ry * 2f)
+    )
+    drawOval(
+        color = rimColor,
+        topLeft = Offset(center.x - rx, center.y - ry),
+        size = Size(rx * 2f, ry * 2f),
+        style = Stroke(width = (2.2.dp.toPx() * scale).coerceAtLeast(2f))
+    )
+
+    // 5. Miniature 3D Isometric Treasure Chest sitting near top-back of platform
+    val chestW = rx * 0.54f
+    val chestH = ry * 0.56f
+    val chestCenter = Offset(center.x, center.y - ry * 0.36f)
+    // Chest body
+    drawRoundRect(
+        color = Color(0xFF78350F),
+        topLeft = Offset(chestCenter.x - chestW / 2f, chestCenter.y - chestH / 2f),
+        size = Size(chestW, chestH),
+        cornerRadius = CornerRadius(3.dp.toPx() * scale)
+    )
+    // Golden brass chest lid/trim
+    val lidOffset = if (isFound) -chestH * 0.32f else 0f
+    drawRoundRect(
+        color = if (isFound) TreasureGoldBright else TreasureGold,
+        topLeft = Offset(chestCenter.x - chestW / 2f, chestCenter.y - chestH / 2f + lidOffset),
+        size = Size(chestW, chestH * 0.42f),
+        cornerRadius = CornerRadius(3.dp.toPx() * scale)
+    )
+    if (isFound) {
+        // Golden victory beam from open chest
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(TreasureGoldBright.copy(alpha = 0.85f), Color.Transparent),
+                center = chestCenter,
+                radius = rx * 0.75f
+            ),
+            radius = rx * 0.75f,
+            center = chestCenter
+        )
+    }
+
+    // 6. Crisp Stone Number Medallion in front of the chest
+    val textResult = textMeasurer.measure(value.toString(), nodeLabelStyle)
+    val pillW = maxOf(textResult.size.width + 16.dp.toPx() * scale, rx * 0.92f)
+    val pillH = textResult.size.height + 6.dp.toPx() * scale
+    val pillTopLeft = Offset(center.x - pillW / 2f, center.y + ry * 0.05f)
+
+    drawRoundRect(
+        color = Color(0xFF071622).copy(alpha = 0.92f),
+        topLeft = pillTopLeft,
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(pillH / 2f)
+    )
+    drawRoundRect(
+        color = if (isFound || isHighlighted) TreasureGoldBright else GameGoldRim.copy(alpha = 0.85f),
+        topLeft = pillTopLeft,
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(pillH / 2f),
+        style = Stroke(width = 1.4.dp.toPx() * scale)
+    )
+    drawText(
+        textLayoutResult = textResult,
+        topLeft = Offset(
+            center.x - textResult.size.width / 2f,
+            pillTopLeft.y + (pillH - textResult.size.height) / 2f
+        )
+    )
+
+    // 7. Golden Traversal Sequence Crown Badge (#1, #2, ...)
+    if (orderIndex >= 0) {
+        val badgeCenter = Offset(center.x + rx * 0.76f, center.y - ry * 0.72f)
+        val badgeRadius = (10.5.dp.toPx() * scale).coerceAtLeast(9.dp.toPx())
+        drawCircle(
+            color = GameGoldRim,
+            radius = badgeRadius + 1.5.dp.toPx(),
+            center = badgeCenter
+        )
+        drawCircle(
+            color = TreasureGoldBright,
+            radius = badgeRadius,
+            center = badgeCenter
+        )
+        val badgeText = textMeasurer.measure("${orderIndex + 1}", badgeLabelStyle)
+        drawText(
+            textLayoutResult = badgeText,
+            topLeft = Offset(
+                badgeCenter.x - badgeText.size.width / 2f,
+                badgeCenter.y - badgeText.size.height / 2f
+            )
+        )
     }
 }

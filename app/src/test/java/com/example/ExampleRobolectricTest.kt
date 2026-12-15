@@ -46,6 +46,7 @@ class ExampleRobolectricTest {
                 MapSandboxScreen(
                     state = state,
                     hapticsEnabled = false,
+                    isAuthenticated = false,
                     onInputChanged = { text -> state = state.copy(inputText = text) },
                     onInsertClick = {
                         val v = state.inputText.toInt()
@@ -77,10 +78,12 @@ class ExampleRobolectricTest {
                     onDismissInspector = {},
                     onLoadPreset = {},
                     onRandomTree = {},
+                    onAddManyNodes = {},
                     onClearTree = {},
                     onSaveTree = {},
                     onClearSaveFeedback = {},
-                    onOpenAiGuardian = {}
+                    onOpenAiPage = {},
+                    onNavigateProfile = {}
                 )
             }
         }

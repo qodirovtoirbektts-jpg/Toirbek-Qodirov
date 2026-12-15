@@ -74,4 +74,33 @@ class BstEngineTest {
         assertEquals(2, layout.edges.size)
         assertEquals(4, layout.ghostSlots.size)
     }
+
+    @Test
+    fun `dense 25-node tree builds cleanly and analytics reports exact bounds`() {
+        val values = (1..25).map { it * 10 }.shuffled()
+        val root = BstEngine.buildFromValues(values)
+        assertNotNull(root)
+
+        val analytics = BstEngine.analyze(root)
+        assertEquals(25, analytics.nodeCount)
+        assertEquals(10, analytics.minValue)
+        assertEquals(250, analytics.maxValue)
+        assertEquals((1..25).map { it * 10 }, analytics.inorder)
+
+        val layout = BstEngine.computeLayout(root)
+        assertEquals(25, layout.nodeCount)
+        assertEquals(24, layout.edges.size)
+    }
+
+    @Test
+    fun `lesson stages catalog contains valid sequential examples`() {
+        val stages = com.example.domain.bst.BstLessonsCatalog.stages
+        assertEquals(6, stages.size)
+        for (stage in stages) {
+            assertTrue(stage.steps.isNotEmpty())
+            assertTrue(stage.sampleValues.isNotEmpty())
+            val root = BstEngine.buildFromValues(stage.sampleValues)
+            assertNotNull(root)
+        }
+    }
 }

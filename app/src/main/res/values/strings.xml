@@ -10,7 +10,7 @@
     <string name="btn_inorder">Inorder</string>
     <string name="btn_preorder">Preorder</string>
     <string name="btn_postorder">Postorder</string>
-    <string name="btn_ai_guardian">AI Qo‘riqchi</string>
+    <string name="btn_ai_guardian">Ustoz</string>
     <string name="btn_save_map">Xaritani saqlash</string>
     <string name="btn_sign_out">Chiqish</string>
     <string name="input_node_hint">Son (1–999)</string>

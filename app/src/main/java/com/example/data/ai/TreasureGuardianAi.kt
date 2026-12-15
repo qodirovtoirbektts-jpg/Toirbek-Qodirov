@@ -27,10 +27,12 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "TreasureGuardianAi"
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+// Prioritize ultra-fast flash-lite (MINIMAL thinking) for near-instant interactive responses,
+// with gemini-4-hydrogen (LOW thinking) as automatic failover.
+private const val FAST_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+private const val FAILOVER_MODEL = "gemini-4-hydrogen"
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 25_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -58,9 +60,9 @@ class TreasureGuardianAi {
 
     private val guardianSystemInstruction = content {
         text(
-            "Sen 'Xazina Labirinti' ilovasidagi dono Binar Qidiruv Daraxti (BST) ustozisan. " +
-                "Foydalanuvchiga o‘zbek tilida, sarguzashtli, aniq va tushunarli tilda (3–5 jumlada) yordam ber. " +
-                "Har doim so‘rovda berilgan haqiqiy daraxt sonlari va traversallarga tayangan holda javob ber, sonlarni o‘zingdan o‘ylab topma."
+            "Sen 'Xazina Labirinti' o‘yinidagi tajribali algoritm ustozisan. " +
+                "O‘zbek tilida qisqa, jonli va aniq javob ber (iloji bo‘lsa 1-bosqich, 2-bosqich shaklida tushuntir, 3–5 jumladan oshmasin). " +
+                "Faqat so‘rovda berilgan haqiqiy daraxt tugunlari va tartiblariga tayan, o‘zingdan son qo‘shma."
         )
     }
 
@@ -68,7 +70,7 @@ class TreasureGuardianAi {
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
-                maxOutputTokens = 1024
+                maxOutputTokens = 768
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -77,24 +79,24 @@ class TreasureGuardianAi {
         )
 
     private val primaryTextModel by lazy {
-        createTextModel(PRIMARY_MODEL, ThinkingLevel.LOW)
+        createTextModel(FAST_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
     private val fallbackTextModel by lazy {
-        createTextModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL)
+        createTextModel(FAILOVER_MODEL, ThinkingLevel.LOW)
     }
 
     private val questSchema = Schema.obj(
         properties = mapOf(
-            "title" to Schema.string(description = "O'zbek tilida qisqa sarguzasht kvest nomi"),
-            "story" to Schema.string(description = "O'zbek tilida 1-2 jumlali kvest hikoyasi"),
+            "title" to Schema.string(description = "O'zbek tilida qisqa sarguzasht topshiriq nomi"),
+            "story" to Schema.string(description = "O'zbek tilida 1-2 jumlali topshiriq hikoyasi"),
             "values" to Schema.array(
                 items = Schema.integer(),
-                description = "BST qurish uchun 5 dan 9 tagacha takrorlanmas butun sonlar (10 dan 99 gacha)"
+                description = "BST qurish uchun 7 dan 11 tagacha takrorlanmas butun sonlar (10 dan 99 gacha)"
             ),
             "mode" to Schema.enumeration(
                 values = listOf("SEARCH", "INSERT", "INORDER", "PREORDER", "POSTORDER"),
-                description = "Kvest turi"
+                description = "Topshiriq turi"
             ),
             "targetValue" to Schema.integer(description = "SEARCH uchun values ichidagi son, INSERT uchun values da yo'q son"),
             "hint" to Schema.string(description = "O'zbek tilida qisqa maslahat")
@@ -107,7 +109,7 @@ class TreasureGuardianAi {
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = questSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -116,11 +118,11 @@ class TreasureGuardianAi {
         )
 
     private val primaryQuestModel by lazy {
-        createQuestModel(PRIMARY_MODEL, ThinkingLevel.LOW)
+        createQuestModel(FAST_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
     private val fallbackQuestModel by lazy {
-        createQuestModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL)
+        createQuestModel(FAILOVER_MODEL, ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -147,14 +149,14 @@ class TreasureGuardianAi {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Fast primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            Log.w(TAG, "Fast primary model hit transient error; falling back", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
@@ -166,22 +168,18 @@ class TreasureGuardianAi {
     ): Flow<AiExplanationState> = flow {
         emit(AiExplanationState.Loading)
 
-        val inorder = BstEngine.traverse(root, TraversalOrder.INORDER).visitedOrder
-        val preorder = BstEngine.traverse(root, TraversalOrder.PREORDER).visitedOrder
-        val postorder = BstEngine.traverse(root, TraversalOrder.POSTORDER).visitedOrder
+        val analytics = BstEngine.analyze(root)
 
         val groundedPrompt = buildString {
-            appendLine("Joriy BST xaritasi haqiqiy ma'lumotlari:")
-            appendLine("- Ildiz (Root): ${root?.value ?: "Bo'sh"}")
-            appendLine("- Orollar soni: ${BstEngine.countNodes(root)}, Balandlik: ${BstEngine.height(root)}")
-            appendLine("- Inorder (Chap->Ildiz->O'ng): $inorder")
-            appendLine("- Preorder (Ildiz->Chap->O'ng): $preorder")
-            appendLine("- Postorder (Chap->O'ng->Ildiz): $postorder")
+            appendLine("Joriy BST xaritasi:")
+            appendLine("- Ildiz: ${root?.value ?: "Bo'sh"}, Tugunlar: ${analytics.nodeCount}, Balandlik: ${analytics.height}, Muvozanat: ${if (analytics.isBalanced) "Ha" else "Yo'q"}")
+            appendLine("- Inorder: ${analytics.inorder.take(20)}")
+            appendLine("- Preorder: ${analytics.preorder.take(20)}")
+            appendLine("- Postorder: ${analytics.postorder.take(20)}")
             if (recentTrace.isNotEmpty()) {
-                appendLine("- Oxirgi harakat qadamlari: ${recentTrace.takeLast(6).joinToString(" | ")}")
+                appendLine("- Oxirgi qadamlar: ${recentTrace.takeLast(5).joinToString(" | ")}")
             }
-            appendLine()
-            appendLine("Foydalanuvchi savoli: $userQuestion")
+            appendLine("Savol: $userQuestion")
         }
 
         try {
@@ -199,34 +197,34 @@ class TreasureGuardianAi {
             if (fullText.isNotBlank()) {
                 emit(AiExplanationState.Success(fullText.trim()))
             } else {
-                emit(AiExplanationState.Error("AI Qo‘riqchi bo‘sh javob qaytardi. Qayta urinib ko‘ring."))
+                emit(AiExplanationState.Error("Ustozdan javob olinmadi. Qayta urinib ko‘ring."))
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Explanation timed out after fallback", e)
-            emit(AiExplanationState.Error("So‘rov vaqti tugadi. Iltimos, qayta urinib ko‘ring."))
+            emit(AiExplanationState.Error("Ulanish vaqti tugadi. Internetni tekshirib qayta bosing."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to stream AI explanation", e)
+            Log.e(TAG, "Failed to stream explanation", e)
             emit(
                 AiExplanationState.Error(
-                    e.localizedMessage ?: "AI Qo‘riqchi bilan bog‘lanishda xatolik yuz berdi."
+                    e.localizedMessage ?: "Ustoz bilan bog‘lanishda xatolik yuz berdi."
                 )
             )
         }
     }
 
     suspend fun generateAiQuest(preferredMode: QuestMode? = null): Result<QuestDefinition> {
-        val modeHint = preferredMode?.name ?: "istalgan (SEARCH, INSERT, INORDER, PREORDER yoki POSTORDER)"
+        val modeHint = preferredMode?.name ?: "SEARCH, INSERT, INORDER, PREORDER yoki POSTORDER"
         val prompt = """
-            'Xazina Labirinti' o'yini uchun yangi, qiziqarli Binar Qidiruv Daraxti (BST) kvesti yarat.
-            Kvest turi: $modeHint.
+            'Xazina Labirinti' o'yini uchun yangi BST topshirig'i tuz.
+            Turi: $modeHint.
             Talablar:
-            - values ro'yxatida 6 yoki 7 ta takrorlanmas butun son bo'lsin (10..99).
-            - Agar mode SEARCH bo'lsa, targetValue albatta values ichidan tanlansin (ildizdan boshqa son).
-            - Agar mode INSERT bo'lsa, targetValue values ichida bo'lmagan 10..99 oraliqdagi son bo'lsin.
-            - Agar mode INORDER, PREORDER yoki POSTORDER bo'lsa, targetValue birinchi elementga teng bo'lsin.
-            - Barcha matnlar (title, story, hint) o'zbek tilida bo'lsin.
+            - values ro'yxatida 7..9 ta takrorlanmas son (10..99).
+            - SEARCH bo'lsa targetValue values ichidan (ildizdan boshqa) olinsin.
+            - INSERT bo'lsa targetValue values da yo'q 10..99 son bo'lsin.
+            - Traversal bo'lsa targetValue birinchi son bo'lsin.
+            - Matnlar o'zbek tilida, tabiiy o'yin uslubida bo'lsin.
         """.trimIndent()
 
         return try {
@@ -239,12 +237,12 @@ class TreasureGuardianAi {
             }
 
             if (jsonString.isBlank()) {
-                return Result.failure(IllegalStateException("AI bo‘sh kvest qaytardi."))
+                return Result.failure(IllegalStateException("Bo‘sh topshiriq qaytdi."))
             }
 
             val json = JSONObject(jsonString)
-            val title = json.optString("title", "Sirli Orol Kvesti").trim().ifEmpty { "Sirli Orol Kvesti" }
-            val story = json.optString("story", "Xazinaga olib boruvchi to‘g‘ri yo‘lni toping!").trim()
+            val title = json.optString("title", "Yangi Xazina Topshirig‘i").trim().ifEmpty { "Yangi Xazina Topshirig‘i" }
+            val story = json.optString("story", "Orollar orasidan to‘g‘ri yo‘lni toping!").trim()
             val mode = QuestMode.fromRaw(json.optString("mode", "SEARCH"))
             val rawValuesArray = json.optJSONArray("values")
             val parsedValues = buildList {
@@ -253,12 +251,11 @@ class TreasureGuardianAi {
                         add(rawValuesArray.optInt(i))
                     }
                 }
-            }.distinct().filter { it in 1..999 }.take(10)
+            }.distinct().filter { it in 1..999 }.take(12)
 
             val safeValues = if (parsedValues.size >= 5) parsedValues else listOf(52, 24, 76, 12, 38, 65, 88)
             var targetValue = json.optInt("targetValue", safeValues.last())
 
-            // Guarantee deterministic playability regardless of model quirks
             when (mode) {
                 QuestMode.SEARCH -> {
                     if (targetValue !in safeValues || targetValue == safeValues.first()) {
@@ -280,29 +277,29 @@ class TreasureGuardianAi {
             }
 
             val hint = json.optString("hint", "Chapga — kichik, o‘ngga — katta!").trim()
-            val questId = "ai_${System.currentTimeMillis()}"
+            val questId = "custom_${System.currentTimeMillis()}"
 
             Result.success(
                 QuestDefinition(
                     id = questId,
                     title = title.take(70),
                     story = story,
-                    difficultyLabel = "AI Kvest",
+                    difficultyLabel = "Maxsus Topshiriq",
                     mode = mode,
                     initialValues = safeValues,
                     targetValue = targetValue,
                     hint = hint,
-                    xpReward = 200,
+                    xpReward = 220,
                     isAiGenerated = true
                 )
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Quest generation timed out", e)
-            Result.failure(IllegalStateException("AI kvest yaratish vaqti tugadi. Qayta urinib ko‘ring.", e))
+            Result.failure(IllegalStateException("Topshiriq yaratish vaqti tugadi. Qayta urinib ko‘ring.", e))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to generate AI quest", e)
+            Log.e(TAG, "Failed to generate quest", e)
             Result.failure(e)
         }
     }

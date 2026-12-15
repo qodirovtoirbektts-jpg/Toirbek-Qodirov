@@ -17,6 +17,8 @@ import com.example.domain.bst.BstEngine
 import com.example.domain.bst.BstLayout
 import com.example.domain.bst.BstNode
 import com.example.domain.bst.BstStep
+import com.example.domain.bst.LessonDemoAction
+import com.example.domain.bst.LessonStage
 import com.example.domain.bst.PositionedNode
 import com.example.domain.bst.TraversalOrder
 import com.example.domain.quest.QuestCatalog
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -43,10 +46,12 @@ sealed interface DataState<out T> {
 }
 
 enum class TreePreset(val labelUz: String, val values: List<Int>) {
-    BALANCED("Muvozanatli", listOf(50, 28, 72, 16, 42, 64, 90)),
-    DEEP("Chuqur Orol", listOf(55, 25, 80, 10, 40, 70, 95, 32, 47, 62)),
-    LEFT_HEAVY("Chap Shox", listOf(80, 65, 50, 35, 20, 10)),
-    RIGHT_HEAVY("O‘ng Shox", listOf(15, 30, 45, 60, 75, 90))
+    BALANCED("Namuna (7)", listOf(50, 28, 72, 16, 42, 64, 90)),
+    DEEP("Chuqur (11)", listOf(55, 25, 80, 10, 40, 70, 95, 32, 47, 62, 74)),
+    LARGE_15("Katta (15)", listOf(50, 25, 75, 12, 37, 62, 88, 6, 18, 31, 44, 56, 68, 81, 95)),
+    MEGA_25("Ulkan (25)", listOf(500, 250, 750, 125, 375, 625, 875, 60, 180, 310, 430, 560, 690, 810, 930, 30, 90, 150, 210, 280, 340, 400, 460, 530, 590)),
+    LEFT_HEAVY("Chap zanjir", listOf(80, 65, 50, 35, 20, 10)),
+    RIGHT_HEAVY("O‘ng zanjir", listOf(15, 30, 45, 60, 75, 90))
 }
 
 data class SandboxUiState(
@@ -64,7 +69,7 @@ data class SandboxUiState(
     val foundNode: Int? = null,
     val errorFlashNode: Int? = null,
     val isPlaying: Boolean = false,
-    val statusMessage: String = "Orollar xaritasi tayyor! Son kiriting yoki marshrutni bosing.",
+    val statusMessage: String = "Tayyor! Son kiriting, namuna tanlang yoki bosqichma-bosqich harakatlarni sinab ko‘ring.",
     val selectedNode: PositionedNode? = null,
     val traceHistory: List<String> = emptyList(),
     val saveFeedback: String? = null
@@ -94,7 +99,7 @@ class TreasureViewModel(
     private val aiGuardian: TreasureGuardianAi,
     private val questDao: QuestDao,
     private val prefsRepo: UserPreferencesRepository,
-    private val currentUserId: String,
+    private val currentUserId: String?,
     displayName: String?
 ) : ViewModel() {
 
@@ -113,6 +118,8 @@ class TreasureViewModel(
     private val _questGenError = MutableStateFlow<String?>(null)
     val questGenError: StateFlow<String?> = _questGenError.asStateFlow()
 
+    val isAuthenticated: Boolean = !currentUserId.isNullOrBlank()
+
     val userSettings: StateFlow<UserSettings> = prefsRepo.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserSettings())
 
@@ -123,52 +130,66 @@ class TreasureViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), QuestCatalog.builtInQuests)
 
-    val userProfileState: StateFlow<DataState<UserProfile?>> = repository.observeUserProfile(currentUserId)
-        .map<UserProfile?, DataState<UserProfile?>> { DataState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing user profile", rootError)
-            emit(DataState.Error(rootError.message ?: "Profilni yuklab bo‘lmadi"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataState.Loading)
+    val userProfileState: StateFlow<DataState<UserProfile?>> =
+        if (currentUserId.isNullOrBlank()) {
+            flowOf(DataState.Success(null))
+        } else {
+            repository.observeUserProfile(currentUserId)
+                .map<UserProfile?, DataState<UserProfile?>> { DataState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing user profile", rootError)
+                    emit(DataState.Error(rootError.message ?: "Profilni yuklab bo‘lmadi"))
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataState.Loading)
 
-    val savedTreesState: StateFlow<DataState<List<SavedTree>>> = repository.observeSavedTrees(currentUserId)
-        .map<List<SavedTree>, DataState<List<SavedTree>>> { DataState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing saved trees", rootError)
-            emit(DataState.Error(rootError.message ?: "Saqlangan xaritalarni yuklab bo‘lmadi"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataState.Loading)
+    val savedTreesState: StateFlow<DataState<List<SavedTree>>> =
+        if (currentUserId.isNullOrBlank()) {
+            flowOf(DataState.Success(emptyList()))
+        } else {
+            repository.observeSavedTrees(currentUserId)
+                .map<List<SavedTree>, DataState<List<SavedTree>>> { DataState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing saved trees", rootError)
+                    emit(DataState.Error(rootError.message ?: "Saqlangan xaritalarni yuklab bo‘lmadi"))
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataState.Loading)
 
-    val questProgressState: StateFlow<DataState<List<QuestProgress>>> = repository.observeQuestProgress(currentUserId)
-        .map<List<QuestProgress>, DataState<List<QuestProgress>>> { DataState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing quest progress", rootError)
-            emit(DataState.Error(rootError.message ?: "Kvest natijalarini yuklab bo‘lmadi"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataState.Loading)
+    val questProgressState: StateFlow<DataState<List<QuestProgress>>> =
+        if (currentUserId.isNullOrBlank()) {
+            flowOf(DataState.Success(emptyList()))
+        } else {
+            repository.observeQuestProgress(currentUserId)
+                .map<List<QuestProgress>, DataState<List<QuestProgress>>> { DataState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing quest progress", rootError)
+                    emit(DataState.Error(rootError.message ?: "Kvest natijalarini yuklab bo‘lmadi"))
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DataState.Loading)
 
     private var playbackJob: Job? = null
     private var aiJob: Job? = null
     private var currentSessionStreak = 0
 
     init {
-        viewModelScope.launch {
-            repository.ensureUserProfile(currentUserId, displayName)
+        if (!currentUserId.isNullOrBlank()) {
+            viewModelScope.launch {
+                repository.ensureUserProfile(currentUserId, displayName)
+            }
         }
         viewModelScope.launch {
             questDao.insertAll(QuestCatalog.builtInQuests.map { CachedQuestEntity.fromDomain(it) })
@@ -249,7 +270,7 @@ class TreasureViewModel(
     fun startTraversal(order: TraversalOrder) {
         val currentRoot = _sandboxState.value.root
         if (currentRoot == null) {
-            _sandboxState.update { it.copy(statusMessage = "Avval xaritaga orollar qo‘shing!") }
+            _sandboxState.update { it.copy(statusMessage = "Avval daraxtga sonlar qo‘shing!") }
             return
         }
         playbackJob?.cancel()
@@ -266,7 +287,7 @@ class TreasureViewModel(
                 foundNode = null,
                 errorFlashNode = null,
                 isPlaying = true,
-                statusMessage = "${order.labelUz} — ${order.adventureTitleUz} boshlandi...",
+                statusMessage = "${order.labelUz} (${order.ruleDescriptionUz})",
                 selectedNode = null,
                 traceHistory = (state.traceHistory + listOf("${order.labelUz}: ${result.visitedOrder.joinToString(" → ")}")).takeLast(12)
             )
@@ -497,21 +518,115 @@ class TreasureViewModel(
             SandboxUiState(
                 root = newRoot,
                 layout = BstEngine.computeLayout(newRoot),
-                statusMessage = "${preset.labelUz} xaritasi yuklandi (${preset.values.size} ta orol)."
+                statusMessage = "${preset.labelUz} daraxti yuklandi (${preset.values.size} ta tugun)."
             )
         }
     }
 
-    fun generateRandomTree() {
+    fun generateRandomTree(count: Int = 7) {
         playbackJob?.cancel()
-        val randomValues = (10..95).shuffled().take(7)
+        val safeCount = count.coerceIn(3, BstEngine.MAX_NODES)
+        val range = if (safeCount > 18) 10..990 else 10..99
+        val randomValues = range.shuffled().take(safeCount)
         val newRoot = BstEngine.buildFromValues(randomValues)
         _sandboxState.update {
             SandboxUiState(
                 root = newRoot,
                 layout = BstEngine.computeLayout(newRoot),
-                statusMessage = "Tasodifiy 7 ta oroldan iborat yangi labirint yaratildi!"
+                statusMessage = "Tasodifiy $safeCount ta oroldan iborat yangi xarita yaratildi!"
             )
+        }
+    }
+
+    fun addRandomNodes(count: Int = 5) {
+        playbackJob?.cancel()
+        var currentRoot = _sandboxState.value.root
+        val existing = BstEngine.toPreorderValues(currentRoot).toSet()
+        val available = (10..990).filter { it !in existing }.shuffled()
+        var added = 0
+        for (value in available) {
+            if (added >= count) break
+            val res = BstEngine.insert(currentRoot, value)
+            if (res.success) {
+                currentRoot = res.root
+                added++
+            }
+        }
+        val layout = BstEngine.computeLayout(currentRoot)
+        _sandboxState.update {
+            it.copy(
+                root = currentRoot,
+                layout = layout,
+                activeSteps = emptyList(),
+                currentStepIndex = -1,
+                isPlaying = false,
+                statusMessage = if (added > 0) {
+                    "Xaritaga yana $added ta yangi orol qo‘shildi (jami: ${layout.nodeCount} ta)."
+                } else {
+                    "Maksimal tugunlar soniga (${BstEngine.MAX_NODES}) yetildi."
+                }
+            )
+        }
+    }
+
+    fun runLessonStage(stage: LessonStage) {
+        playbackJob?.cancel()
+        val baseRoot = BstEngine.buildFromValues(stage.sampleValues)
+        val baseLayout = BstEngine.computeLayout(baseRoot)
+
+        when (stage.demoAction) {
+            LessonDemoAction.BUILD_TREE -> {
+                _sandboxState.update {
+                    SandboxUiState(
+                        root = baseRoot,
+                        layout = baseLayout,
+                        statusMessage = "${stage.stageBadge}: ${stage.title} (${baseLayout.nodeCount} ta orol tayyor!)"
+                    )
+                }
+            }
+            LessonDemoAction.INSERT_DEMO -> {
+                val target = stage.demoTargetValue ?: 35
+                val result = BstEngine.insert(baseRoot, target)
+                val updatedLayout = BstEngine.computeLayout(result.root)
+                _sandboxState.update {
+                    SandboxUiState(
+                        root = result.root,
+                        layout = updatedLayout,
+                        activeSteps = result.steps,
+                        currentStepIndex = -1,
+                        isPlaying = result.steps.isNotEmpty(),
+                        statusMessage = "${stage.stageBadge}: $target sonini qo‘shish bosqichlari boshlandi..."
+                    )
+                }
+                if (result.steps.isNotEmpty()) startPlayback()
+            }
+            LessonDemoAction.SEARCH_DEMO -> {
+                val target = stage.demoTargetValue ?: 64
+                val result = BstEngine.search(baseRoot, target)
+                _sandboxState.update {
+                    SandboxUiState(
+                        root = baseRoot,
+                        layout = baseLayout,
+                        activeSteps = result.steps,
+                        currentStepIndex = -1,
+                        isPlaying = result.steps.isNotEmpty(),
+                        statusMessage = "${stage.stageBadge}: $target-xazinani qidirish boshlandi..."
+                    )
+                }
+                if (result.steps.isNotEmpty()) startPlayback()
+            }
+            LessonDemoAction.INORDER_DEMO -> {
+                _sandboxState.update { SandboxUiState(root = baseRoot, layout = baseLayout) }
+                startTraversal(TraversalOrder.INORDER)
+            }
+            LessonDemoAction.PREORDER_DEMO -> {
+                _sandboxState.update { SandboxUiState(root = baseRoot, layout = baseLayout) }
+                startTraversal(TraversalOrder.PREORDER)
+            }
+            LessonDemoAction.POSTORDER_DEMO -> {
+                _sandboxState.update { SandboxUiState(root = baseRoot, layout = baseLayout) }
+                startTraversal(TraversalOrder.POSTORDER)
+            }
         }
     }
 
@@ -521,7 +636,7 @@ class TreasureViewModel(
             SandboxUiState(
                 root = null,
                 layout = BstEngine.computeLayout(null),
-                statusMessage = "Xarita tozalandi. Birinchi orolni qo‘shing!"
+                statusMessage = "Daraxt tozalandi. Birinchi sonni qo‘shing!"
             )
         }
     }
@@ -539,9 +654,13 @@ class TreasureViewModel(
     }
 
     fun saveCurrentTree(title: String) {
+        if (currentUserId.isNullOrBlank()) {
+            _sandboxState.update { it.copy(saveFeedback = "Bulutga saqlash uchun Google hisobingiz bilan kiring.") }
+            return
+        }
         val currentRoot = _sandboxState.value.root
         if (currentRoot == null) {
-            _sandboxState.update { it.copy(saveFeedback = "Bo‘sh xaritani saqlab bo‘lmaydi.") }
+            _sandboxState.update { it.copy(saveFeedback = "Bo‘sh daraxtni saqlab bo‘lmaydi.") }
             return
         }
         val preorderValues = BstEngine.toPreorderValues(currentRoot)
@@ -569,6 +688,7 @@ class TreasureViewModel(
     }
 
     fun deleteSavedTree(treeId: String) {
+        if (currentUserId.isNullOrBlank()) return
         viewModelScope.launch {
             repository.deleteTree(currentUserId, treeId)
         }
@@ -587,11 +707,11 @@ class TreasureViewModel(
             QuestMode.POSTORDER -> BstEngine.traverse(root, TraversalOrder.POSTORDER).visitedOrder
         }
         val initialMsg = when (quest.mode) {
-            QuestMode.SEARCH -> "Ildiz (${root?.value}) dan boshlab ${quest.targetValue}-xazinagacha orollarni ketma-ket bosing!"
+            QuestMode.SEARCH -> "Ildiz (${root?.value}) dan boshlab ${quest.targetValue}-xazinagacha tugunlarni ketma-ket bosing!"
             QuestMode.INSERT -> "${quest.targetValue} soni tushadigan to‘g‘ri bo‘sh katakni (+) bosing!"
-            QuestMode.INORDER -> "Orollarni Inorder (Chap → Ildiz → O‘ng) tartibida ketma-ket bosing!"
-            QuestMode.PREORDER -> "Orollarni Preorder (Ildiz → Chap → O‘ng) tartibida ketma-ket bosing!"
-            QuestMode.POSTORDER -> "Orollarni Postorder (Chap → O‘ng → Ildiz) tartibida ketma-ket bosing!"
+            QuestMode.INORDER -> "Tugunlarni Inorder (Chap → Ildiz → O‘ng) tartibida ketma-ket bosing!"
+            QuestMode.PREORDER -> "Tugunlarni Preorder (Ildiz → Chap → O‘ng) tartibida ketma-ket bosing!"
+            QuestMode.POSTORDER -> "Tugunlarni Postorder (Chap → O‘ng → Ildiz) tartibida ketma-ket bosing!"
         }
         _activeQuest.value = ActiveQuestState(
             quest = quest,
@@ -615,7 +735,7 @@ class TreasureViewModel(
         if (state.isCompleted || state.isFailed) return
         if (state.quest.mode == QuestMode.INSERT) {
             _activeQuest.update {
-                it?.copy(feedbackMessage = "Yangi orol qo‘shish uchun mavjud orolni emas, bo‘sh (+) katakni bosing!")
+                it?.copy(feedbackMessage = "Yangi tugun qo‘shish uchun mavjud tugunni emas, bo‘sh (+) katakni bosing!")
             }
             return
         }
@@ -634,7 +754,7 @@ class TreasureViewModel(
             val msg = if (finished) {
                 "Tabriklaymiz! Kvest $stars yulduz bilan yakunlandi (+${state.quest.xpReward} XP)!"
             } else {
-                "To‘g‘ri! $value-orol qabul qilindi (${nextIndex}/${state.expectedSequence.size})."
+                "To‘g‘ri! $value-tugun qabul qilindi (${nextIndex}/${state.expectedSequence.size})."
             }
 
             _activeQuest.update {
@@ -659,14 +779,14 @@ class TreasureViewModel(
             val hintMsg = if (state.quest.mode == QuestMode.SEARCH && state.progressIndex > 0) {
                 val prev = state.completedNodes.lastOrNull()
                 if (prev != null && state.quest.targetValue < prev) {
-                    "Xato! ${state.quest.targetValue} < $prev bo‘lgani uchun chap ko‘prikdan yuring!"
+                    "Xato! ${state.quest.targetValue} < $prev bo‘lgani uchun chapga yuring!"
                 } else if (prev != null) {
-                    "Xato! ${state.quest.targetValue} > $prev bo‘lgani uchun o‘ng ko‘prikdan yuring!"
+                    "Xato! ${state.quest.targetValue} > $prev bo‘lgani uchun o‘ngga yuring!"
                 } else {
-                    "Avval ildiz orol ($expectedNext) dan boshlang!"
+                    "Avval ildiz ($expectedNext) dan boshlang!"
                 }
             } else {
-                if (failed) "Jonlar tugadi! Qayta urinib ko‘ring." else "Xato orol ($value)! Navbatdagi qadamni o‘ylab ko‘ring."
+                if (failed) "Jonlar tugadi! Qayta urinib ko‘ring." else "Xato ($value)! Navbatdagi qadamni o‘ylab ko‘ring."
             }
 
             _activeQuest.update {
@@ -705,7 +825,7 @@ class TreasureViewModel(
                     completedNodes = listOf(state.quest.targetValue),
                     highlightedNode = state.quest.targetValue,
                     wrongTapNode = null,
-                    feedbackMessage = "Ajoyib! ${state.quest.targetValue}-orol to‘g‘ri ko‘prikka qurildi (+${state.quest.xpReward} XP)!",
+                    feedbackMessage = "Ajoyib! ${state.quest.targetValue} to‘g‘ri joyga qo‘yildi (+${state.quest.xpReward} XP)!",
                     isCompleted = true,
                     earnedStars = stars
                 )
@@ -718,7 +838,7 @@ class TreasureViewModel(
             val msg = if (failed) {
                 "Jonlar tugadi! Qayta urinib ko‘ring."
             } else {
-                "Noto‘g‘ri katak ($parentValue ning $sideName tomoni). ${state.quest.targetValue} sonini ildizdan solishtirib keling!"
+                "Noto‘g‘ri katak ($parentValue ning $sideName tomoni). ${state.quest.targetValue} ni ildizdan solishtirib keling!"
             }
             _activeQuest.update {
                 it?.copy(
@@ -736,6 +856,7 @@ class TreasureViewModel(
 
     private fun onQuestSucceeded(quest: QuestDefinition, stars: Int, stepsTaken: Int) {
         currentSessionStreak++
+        if (currentUserId.isNullOrBlank()) return
         viewModelScope.launch {
             repository.recordQuestCompletion(
                 userId = currentUserId,
